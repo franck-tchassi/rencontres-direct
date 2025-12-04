@@ -1,0 +1,247 @@
+// schema.prisma
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id             String    @id @default(auto()) @map("_id") @db.ObjectId
+  name           String?
+  email          String    @unique
+  emailVerified  DateTime?
+  hashedPassword String?
+
+  //onboarding
+  hasCompletedOnboarding Boolean  @default(false)
+  image          String?
+  phoneNumber    String?   @unique
+  age            Int?
+  gender         String?
+  orientation    String?
+  bio            String?
+  country        String?
+  city           String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  
+  // Stripe Subscription fields
+  isSubscribed       Boolean   @default(false)
+  subscriptionPlan   String?
+  stripeCustomerId   String?   @unique
+  stripeSubscriptionId String? @unique
+  subscriptionEndDate DateTime?
+  
+  accounts       Account[]
+  sessions       Session[]
+  subscription   Subscription?
+  ads Ad[]
+
+  // Relations added to satisfy inverse relation fields
+  // Chat rooms where the user is participant1
+  chatRoomsAsParticipant1 ChatRoom[] @relation("ChatRoomParticipant1")
+  // Chat rooms where the user is participant2
+  chatRoomsAsParticipant2 ChatRoom[] @relation("ChatRoomParticipant2")
+  // Messages sent by the user
+  sentMessages ChatMessage[]
+  // Blocks initiated by this user (blocker)
+  blocksInitiated UserBlock[] @relation("UserBlockBlocker")
+  // Blocks where this user is blocked (blocked)
+  blocksReceived UserBlock[] @relation("UserBlockBlocked")
+  // Reports filed by this user
+  reportsFiled UserReport[] @relation("UserReportReporter")
+  // Reports where this user was reported
+  reportsReceived UserReport[] @relation("UserReportReported")
+
+  promoCode          String? 
+}
+
+model Ad {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  title       String
+  content     String
+  intentions  String[] // Stocké comme tableau de strings
+  imageUrls   String[] // URLs des images uploadées
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  // Relation avec l'utilisateur qui a créé l'annonce
+  authorId    String   @db.ObjectId
+  author      User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  // Chat rooms associated with this ad
+  chatRooms    ChatRoom[]
+
+  @@index([authorId])
+  @@index([createdAt])
+}
+
+// Ajoutez ce modèle à votre schema.prisma
+model Subscription {
+  id                    String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId                String   @db.ObjectId @unique
+  stripeSubscriptionId  String   @unique
+  stripeCustomerId      String
+  status                String   // active, canceled, past_due, unpaid
+  planName              String
+  priceId               String
+  currentPeriodStart    DateTime
+  currentPeriodEnd      DateTime
+  cancelAtPeriodEnd     Boolean  @default(false)
+  canceledAt            DateTime?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  promoCode          String? 
+
+  @@index([status])
+  @@index([currentPeriodEnd])
+}
+
+model Account {
+  id                String  @id @default(auto()) @map("_id") @db.ObjectId
+  userId            String  @db.ObjectId
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  sessionToken String   @unique
+  userId       String   @db.ObjectId
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+
+
+
+model ChatRoom {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  participant1 String   @db.ObjectId // User ID
+  participant2 String   @db.ObjectId // User ID
+  adId        String   @db.ObjectId // L'annonce concernée
+  
+  // Relations
+  participant1User User @relation("ChatRoomParticipant1", fields: [participant1], references: [id])
+  participant2User User @relation("ChatRoomParticipant2", fields: [participant2], references: [id])
+  ad        Ad     @relation(fields: [adId], references: [id])
+  
+  // Métadonnées
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  isActive    Boolean  @default(true)
+  
+  // Messages de la conversation
+  messages    ChatMessage[]
+  
+  @@unique([participant1, participant2, adId]) // Une seule conversation par paire + annonce
+  @@index([participant1])
+  @@index([participant2])
+  @@index([adId])
+  @@index([createdAt])
+}
+
+model ChatMessage {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  roomId      String   @db.ObjectId
+  senderId    String   @db.ObjectId
+  content     String
+  imageUrl    String?  // Pour les photos partagées
+  messageType String   @default("TEXT") // TEXT, IMAGE, SYSTEM
+  
+  // Statut de lecture
+  read        Boolean  @default(false)
+  readAt      DateTime?
+  
+  // Relations
+  room   ChatRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  sender User     @relation(fields: [senderId], references: [id])
+  
+  // Métadonnées
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  @@index([roomId])
+  @@index([senderId])
+  @@index([createdAt])
+  @@index([read])
+}
+
+model UserBlock {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  blockerId   String   @db.ObjectId // Celui qui bloque
+  blockedId   String   @db.ObjectId // Celui qui est bloqué
+  
+  // Relations
+  blocker User @relation("UserBlockBlocker", fields: [blockerId], references: [id])
+  blocked User @relation("UserBlockBlocked", fields: [blockedId], references: [id])
+  
+  createdAt DateTime @default(now())
+  
+  @@unique([blockerId, blockedId]) // Pas de doublons
+  @@index([blockerId])
+  @@index([blockedId])
+}
+
+model UserReport {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  reporterId  String   @db.ObjectId
+  reportedId  String   @db.ObjectId
+  reason      String   // SPAM, INAPPROPRIATE, SCAM, OTHER
+  description String?
+  
+  // Relations
+  reporter User @relation("UserReportReporter", fields: [reporterId], references: [id])
+  reported User @relation("UserReportReported", fields: [reportedId], references: [id])
+  
+  status    String   @default("PENDING") // PENDING, REVIEWED, RESOLVED
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  @@index([reporterId])
+  @@index([reportedId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+
+model VerificationCode {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  email     String
+  code      String
+  type      String   // "PASSWORD_RESET", "EMAIL_VERIFICATION"
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([email, type])
+  @@index([expiresAt])
+}             
